@@ -1,0 +1,123 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "empowsec"
+version = "0.1.0"
+description = "Typed Python client for the EmpowSec Partner API and Company API (security awareness training, phishing simulation and mail security)."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "EmpowSec Corporation", email = "support@empowsec.com" }]
+maintainers = [{ name = "EmpowSec Corporation", email = "support@empowsec.com" }]
+keywords = [
+    "empowsec",
+    "security awareness",
+    "phishing simulation",
+    "msp",
+    "api client",
+    "governance",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+dependencies = ["httpx>=0.25,<1"]
+
+[project.urls]
+Homepage = "https://empowsec.com"
+Documentation = "https://app.empowsec.com/docs"
+Repository = "https://github.com/empowsec/empowsec-python"
+Issues = "https://github.com/empowsec/empowsec-python/issues"
+Changelog = "https://github.com/empowsec/empowsec-python/blob/main/CHANGELOG.md"
+"API description" = "https://app.empowsec.com/docs/api/openapi.yaml"
+
+[dependency-groups]
+test = [
+    "pytest>=8",
+    "pytest-cov>=5",
+    "respx>=0.21",
+    "pyyaml>=6",
+]
+dev = [
+    { include-group = "test" },
+    "types-PyYAML>=6",
+    "mypy>=1.10",
+    "ruff>=0.6",
+    "build>=1.2",
+    "twine>=6.1",
+]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/spec",
+    "/examples",
+    "/docs",
+    "/scripts",
+    "/README.md",
+    "/LICENSE",
+    "/CHANGELOG.md",
+    "/SECURITY.md",
+    "/CONTRIBUTING.md",
+    "/CODE_OF_CONDUCT.md",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/empowsec"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["empowsec"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 95
+exclude_also = ["if TYPE_CHECKING:", "@overload", "raise NotImplementedError"]
+
+[tool.mypy]
+python_version = "3.10"  # oldest mypy supports; 3.9 is covered by ruff (py39) and the CI tests
+strict = true
+files = ["src", "tests", "examples", "scripts"]
+warn_unreachable = true
+
+[tool.ruff]
+target-version = "py39"
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "N", "C4", "PT", "RET", "PIE", "T20"]
+ignore = [
+    "UP006", # keep typing aliases readable on 3.9
+    "UP007",
+    "UP045",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "PT011", "SIM117"]
+"examples/**" = ["T201"]
+"scripts/**" = ["T201", "S310"]
