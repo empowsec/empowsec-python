@@ -186,8 +186,9 @@ class CompanyUsers(SyncResource):
         ``role`` is ``End User`` or ``Company Admin``. An address that already has an account gets an
         invitation instead: :class:`~empowsec.InvitationSentError` (code ``INVITATION_SENT``).
         Other refusals arrive as :class:`~empowsec.UnprocessableEntityError` with ``code``
-        ``SEAT_LIMIT_REACHED``, ``SSO_DOMAIN_CLAIMED``, ``ADDRESS_ON_OTHER_ORGANIZATION_DOMAIN``,
-        ``PARTNER_TEAM_ACCOUNT`` or ``RESERVED_ADDRESS``.
+        ``ALREADY_MEMBER`` (the address is already a member of the company), ``SEAT_LIMIT_REACHED``,
+        ``SSO_DOMAIN_CLAIMED``, ``ADDRESS_ON_OTHER_ORGANIZATION_DOMAIN``, ``PARTNER_TEAM_ACCOUNT`` or
+        ``RESERVED_ADDRESS``.
         """
         body = _user_fields(name, email, password, role, job_title, department, is_active)
         return cast(PartnerUser, self._data(ops.PARTNER_CREATE_USER, path_params={"company": company_id}, json=body))

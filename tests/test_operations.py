@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from functools import reduce
 from typing import Any
@@ -12,19 +13,47 @@ import pytest
 import respx
 
 from conftest import BASE_URL, COMPANY_KEY, PARTNER_KEY
-from empowsec import AsyncCompanyClient, AsyncPage, AsyncPartnerClient, CompanyClient, PartnerClient, SyncPage
+from empowsec import (
+    AsyncCompanyClient,
+    AsyncPage,
+    AsyncPartnerClient,
+    CompanyClient,
+    EvidenceExportFile,
+    PartnerClient,
+    SyncPage,
+)
 from operation_cases import CASES, Case
-from spec_helpers import operations, success_example
+from spec_helpers import operations, success_example, success_headers
+
+
+def _file_bytes(case: Case) -> bytes:
+    """The file a download answers with: the spec's example, serialized."""
+    _, body = success_example(case.operation_id)
+    return json.dumps(body, indent=2).encode("utf-8")
+
+
+def _answer(case: Case) -> httpx.Response:
+    status, body = success_example(case.operation_id)
+    if case.result == "file":
+        content = _file_bytes(case)
+        headers = {
+            **success_headers(case.operation_id),
+            "Content-Type": "application/json",
+            "X-EmpowSec-Checksum-SHA256": hashlib.sha256(content).hexdigest(),
+        }
+        return httpx.Response(status, content=content, headers=headers)
+    if body is None:
+        return httpx.Response(status)
+    return httpx.Response(status, json=body)
 
 
 def _route(router: respx.MockRouter, case: Case, captured: list[httpx.Request]) -> respx.Route:
     spec_operation = operations()[case.operation_id]
-    status, body = success_example(case.operation_id)
     path = spec_operation.path.format(**case.path)
 
     def answer(request: httpx.Request) -> httpx.Response:
         captured.append(request)
-        return httpx.Response(status, json=body)
+        return _answer(case)
 
     return router.route(method=spec_operation.method, url=BASE_URL + path).mock(side_effect=answer)
 
@@ -59,6 +88,19 @@ def _check_request(case: Case, request: httpx.Request) -> None:
 
 
 def _check_result(case: Case, result: Any) -> None:
+    if case.result == "none":
+        assert result is None
+        return
+    if case.result == "file":
+        content = _file_bytes(case)
+        assert isinstance(result, EvidenceExportFile)
+        assert result.export_id == case.args[0]
+        assert result.content == content
+        assert result.filename == f"empowsec-evidence-export-{case.args[0]}-2026-11-30.json"
+        assert result.checksum_sha256 == hashlib.sha256(content).hexdigest()
+        assert result.verify() == result.checksum_sha256
+        assert result.json() == success_example(case.operation_id)[1]
+        return
     expected = _expected(case)
     if case.result == "page":
         assert isinstance(result, (SyncPage, AsyncPage))

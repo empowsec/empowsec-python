@@ -116,8 +116,20 @@ MODEL_SCHEMAS: dict[str, str] = {
     "ControlEvidenceLink": f"{S}/ControlEvidence/properties/evidence/items",
     "ControlEvidence": f"{S}/ControlEvidence",
     "SiemConnectorHealth": f"{S}/SiemConnectorHealth",
-    "SiemConnectorTestResult": _response_data("/api/v1/company/governance/siem-connectors/{connector}/test", "post"),
+    "SiemConnector": f"{S}/SiemConnector",
+    "SiemConnectorCredentials": f"{S}/SiemConnector/properties/credentials",
+    "SiemConnectorFilters": f"{S}/SiemConnectorFilters",
+    "SiemConnectorFiltersInput": f"{S}/SiemConnectorFiltersInput",
+    "SiemConnectorLastTest": f"{S}/SiemConnector/properties/last_test",
+    "SiemDelivery": f"{S}/SiemDelivery",
+    "SiemTestResult": f"{S}/SiemTestResult",
+    "SiemRetryResult": "/components/responses/SiemRetryAccepted/content/application~1json/schema/properties/data",
     "EvidenceExport": f"{S}/EvidenceExport",
+    "EvidenceExportBundle": f"{S}/EvidenceExportBundle",
+    "EvidenceBundleCompany": f"{S}/EvidenceExportBundle/properties/company",
+    "EvidenceBundlePack": f"{S}/EvidenceExportBundle/properties/pack/anyOf/0",
+    "EvidenceBundlePrivacy": f"{S}/EvidenceExportBundle/properties/privacy",
+    "EvidenceBundleEvent": f"{S}/EvidenceExportBundle/properties/events/items",
     "EvidenceExportCreated": _response_data("/api/v1/company/governance/evidence-exports", "post", "202"),
 }
 
@@ -146,9 +158,27 @@ def test_model_matches_schema(name: str) -> None:
         ("companyGetUser", "CompanyUserDetail"),
         ("companyGovernanceReport", "GovernanceReport"),
         ("companyRiskScores", "RiskScoreReport"),
+        ("companyGetSiemConnector", "SiemConnector"),
+        ("companyTestSiemConnector", "SiemTestResult"),
     ],
 )
 def test_success_examples_carry_the_model_fields(operation_id: str, model: str) -> None:
     _, body = success_example(operation_id)
     typed: Any = getattr(models, model)
     assert set(typed.__required_keys__) <= set(body["data"])
+
+
+@pytest.mark.parametrize(
+    ("operation_id", "model"),
+    [("companyListSiemConnectors", "SiemConnector"), ("companyListSiemDeliveries", "SiemDelivery")],
+)
+def test_list_examples_carry_the_model_fields(operation_id: str, model: str) -> None:
+    _, body = success_example(operation_id)
+    typed: Any = getattr(models, model)
+    assert set(typed.__required_keys__) <= set(body["data"][0])
+
+
+def test_download_example_carries_the_bundle_fields() -> None:
+    _, body = success_example("companyDownloadEvidenceExport")
+    assert set(models.EvidenceExportBundle.__required_keys__) <= set(body)
+    assert set(models.EvidenceBundleEvent.__required_keys__) <= set(body["events"][0])

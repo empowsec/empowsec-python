@@ -12,6 +12,7 @@ from typing import Any, List, Optional, cast  # noqa: UP035 - list() methods sha
 from .. import _operations as ops
 from .._base_client import AsyncTransport, SyncTransport, build_body
 from .._types import NOT_GIVEN, DateLike, DateTimeLike, Omittable
+from ..downloads import EvidenceExportFile
 from ..errors import UnprocessableEntityError
 from ..models import (
     BulkCreateResult,
@@ -31,8 +32,14 @@ from ..models import (
     GovernanceMode,
     GovernanceReport,
     RiskScoreReport,
+    SiemConnector,
+    SiemConnectorFiltersInput,
     SiemConnectorHealth,
-    SiemConnectorTestResult,
+    SiemConnectorType,
+    SiemDelivery,
+    SiemDeliveryStatus,
+    SiemRetryResult,
+    SiemTestResult,
     UserPhishing,
     UserTraining,
 )
@@ -105,7 +112,7 @@ def _dates(start_date: Optional[DateLike], end_date: Optional[DateLike]) -> dict
 
 
 def _evidence_params(
-    from_date: Optional[DateLike],
+    from_date: Optional[DateTimeLike],
     to_date: Optional[DateTimeLike],
     capability: Optional[str],
     event_type: Optional[str],
@@ -129,8 +136,8 @@ def _evidence_params(
 
 
 def _export_body(
-    from_date: Omittable[Optional[DateLike]],
-    to_date: Omittable[Optional[DateLike]],
+    from_date: Omittable[Optional[DateTimeLike]],
+    to_date: Omittable[Optional[DateTimeLike]],
     capability: Omittable[Optional[str]],
     event_type: Omittable[Optional[str]],
     pack_id: Omittable[Optional[int]],
@@ -144,6 +151,14 @@ def _export_body(
             "pack_id": pack_id,
         }
     )
+
+
+def _connector_path(connector_id: int) -> dict[str, Any]:
+    return {"connector": connector_id}
+
+
+def _deliveries_params(status: Optional[SiemDeliveryStatus], limit: Optional[int]) -> dict[str, Any]:
+    return {"status": status, "limit": limit}
 
 
 # Synchronous -------------------------------------------------------------------------------------------
@@ -217,8 +232,9 @@ class Users(SyncResource):
         ``send_invite=True`` e-mails a new account an invitation to set its password. An address that
         already has an account gets an invitation instead: :class:`~empowsec.InvitationSentError`.
         Other refusals arrive as :class:`~empowsec.UnprocessableEntityError` with ``code``
-        ``ADMIN_PROTECTED``, ``SEAT_LIMIT_REACHED``, ``SSO_DOMAIN_CLAIMED``,
-        ``ADDRESS_ON_OTHER_ORGANIZATION_DOMAIN``, ``PARTNER_TEAM_ACCOUNT`` or ``RESERVED_ADDRESS``.
+        ``ALREADY_MEMBER`` (the address is already a member), ``ADMIN_PROTECTED``, ``SEAT_LIMIT_REACHED``,
+        ``SSO_DOMAIN_CLAIMED``, ``ADDRESS_ON_OTHER_ORGANIZATION_DOMAIN``, ``PARTNER_TEAM_ACCOUNT`` or
+        ``RESERVED_ADDRESS``.
         """
         body = _user_fields(name, email, password, role, job_title, department, office_location, is_active)
         body.update(build_body({"send_invite": send_invite}))
@@ -230,7 +246,9 @@ class Users(SyncResource):
         """Add 1 to 100 members in one request. Scope ``users:write``.
 
         Every row of the result has a ``status``: ``created``, ``attached``, ``invitation_sent``,
-        ``skipped`` (already a member) or ``failed`` (with ``reason`` and usually ``code``). The result is
+        ``skipped`` (already a member, ``code`` ``ALREADY_MEMBER``) or ``failed`` (with ``reason`` and usually
+        ``code``; ``EMAIL_ALREADY_EXISTS`` means the account was created elsewhere at the same moment, so send
+        that row again). The result is
         returned also when no row was created (the API answers 422 with the same body then).
         A request refused as a whole raises :class:`~empowsec.UnprocessableEntityError`:
         ``SEAT_LIMIT_REACHED`` (``details["requested"]``) or ``SSO_DOMAIN_CLAIMED``
@@ -374,44 +392,238 @@ class ComplianceControls(SyncResource):
 
 
 class SiemConnectors(SyncResource):
+    """Your organization's SIEM connectors: every new evidence event that matches a connector's filters is
+    sent to it, one HTTPS request per event.
+
+    Managing connectors needs scope ``governance.siem:write``, which also lists them, shows deliveries and
+    sends test events. Listing, :meth:`get`, :meth:`deliveries` and :meth:`health` also accept
+    ``governance:read`` or ``mail_security.governance:read``; :meth:`test` also ``governance:write`` or
+    ``mail_security.governance:write``. Secrets are write-only: answers only say whether one is set.
+    """
+
+    def list(self) -> List[SiemConnector]:
+        """Every connector, oldest first, with status, waiting and failed events and the last test.
+        Scope ``governance.siem:write``, ``governance:read`` or ``mail_security.governance:read``."""
+        return cast("List[SiemConnector]", self._data(ops.COMPANY_LIST_SIEM_CONNECTORS))
+
+    def create(
+        self,
+        *,
+        name: str,
+        type: SiemConnectorType,
+        endpoint_url: str,
+        token: Omittable[str] = NOT_GIVEN,
+        authorization_header: Omittable[str] = NOT_GIVEN,
+        signing_secret: Omittable[str] = NOT_GIVEN,
+        filters: Omittable[SiemConnectorFiltersInput] = NOT_GIVEN,
+    ) -> SiemConnector:
+        """Add a connector. Scope ``governance.siem:write``.
+
+        Args:
+            name: Up to 120 characters.
+            type: ``webhook`` (any HTTPS endpoint), ``splunk_hec`` (``https://<host>:8088/services/collector/event``),
+                ``sentinel_log_analytics`` (your relay, a Logic App or Azure Function) or ``elastic_ecs``
+                (``https://<host>/<index or data stream>/_doc``).
+            endpoint_url: Public HTTPS address; private and internal addresses are refused (422). It is stored
+                encrypted and never returned in full: answers show ``scheme://host[:port]`` only.
+            token: Required for ``splunk_hec`` (the HEC token) and ``elastic_ecs`` (the encoded API key);
+                not accepted for the other types.
+            authorization_header: Optional full ``Authorization`` header value for ``webhook`` and
+                ``sentinel_log_analytics``.
+            signing_secret: Optional, 16-512 characters; each request then carries
+                ``X-EmpowSec-Signature: sha256=<HMAC-SHA256 of the body>``.
+            filters: ``capabilities``, ``event_types`` and ``severities`` lists; an empty or missing list
+                means all.
+
+        An organization can have at most 10 connectors: at the limit this raises
+        :class:`~empowsec.UnprocessableEntityError` with ``code`` ``SIEM_CONNECTOR_LIMIT_REACHED``.
+        """
+        body = build_body(
+            {
+                "name": name,
+                "type": type,
+                "endpoint_url": endpoint_url,
+                "token": token,
+                "authorization_header": authorization_header,
+                "signing_secret": signing_secret,
+                "filters": filters,
+            }
+        )
+        return cast(SiemConnector, self._data(ops.COMPANY_CREATE_SIEM_CONNECTOR, json=body))
+
+    def get(self, connector_id: int) -> SiemConnector:
+        """One connector. Scope ``governance.siem:write``, ``governance:read`` or
+        ``mail_security.governance:read``."""
+        return cast(
+            SiemConnector, self._data(ops.COMPANY_GET_SIEM_CONNECTOR, path_params=_connector_path(connector_id))
+        )
+
+    def update(
+        self,
+        connector_id: int,
+        *,
+        name: Omittable[str] = NOT_GIVEN,
+        endpoint_url: Omittable[Optional[str]] = NOT_GIVEN,
+        token: Omittable[Optional[str]] = NOT_GIVEN,
+        authorization_header: Omittable[Optional[str]] = NOT_GIVEN,
+        remove_authorization_header: Omittable[bool] = NOT_GIVEN,
+        signing_secret: Omittable[Optional[str]] = NOT_GIVEN,
+        remove_signing_secret: Omittable[bool] = NOT_GIVEN,
+        filters: Omittable[SiemConnectorFiltersInput] = NOT_GIVEN,
+    ) -> SiemConnector:
+        """Change a connector; only the fields you pass are sent. Scope ``governance.siem:write``.
+
+        Secrets and the address are write-only: an empty or ``None`` ``endpoint_url``, ``token``,
+        ``authorization_header`` or ``signing_secret`` keeps the saved value. ``remove_authorization_header``
+        and ``remove_signing_secret`` remove one. The type cannot be changed.
+
+        **Changing the address:** answers never show the saved address in full, so send the full new
+        ``endpoint_url``. When the connector has a saved credential, send it again with the new address:
+        ``token`` for ``splunk_hec`` and ``elastic_ecs``, ``authorization_header`` (or
+        ``remove_authorization_header=True``) for ``webhook`` and ``sentinel_log_analytics``. Otherwise the
+        API refuses the change (:class:`~empowsec.ValidationError` on that field), so a secret meant for the
+        old endpoint is never sent to a new one.
+
+        A new address or credential ends the connector's wait after failures and sends waiting events at once.
+        """
+        body = build_body(
+            {
+                "name": name,
+                "endpoint_url": endpoint_url,
+                "token": token,
+                "authorization_header": authorization_header,
+                "remove_authorization_header": remove_authorization_header,
+                "signing_secret": signing_secret,
+                "remove_signing_secret": remove_signing_secret,
+                "filters": filters,
+            }
+        )
+        return cast(
+            SiemConnector,
+            self._data(ops.COMPANY_UPDATE_SIEM_CONNECTOR, path_params=_connector_path(connector_id), json=body),
+        )
+
+    def delete(self, connector_id: int) -> None:
+        """Delete a connector and its credentials. Events that have not reached it yet are dropped; the record
+        of delivered events is kept. Scope ``governance.siem:write``."""
+        self._request(ops.COMPANY_DELETE_SIEM_CONNECTOR, path_params=_connector_path(connector_id))
+
+    def pause(self, connector_id: int) -> SiemConnector:
+        """Stop sending at once. Waiting events are kept and go out on :meth:`resume`; events recorded while
+        paused are not queued for the connector. Scope ``governance.siem:write``."""
+        return cast(
+            SiemConnector, self._data(ops.COMPANY_PAUSE_SIEM_CONNECTOR, path_params=_connector_path(connector_id))
+        )
+
+    def resume(self, connector_id: int) -> SiemConnector:
+        """Start sending again, beginning with the events that waited. Scope ``governance.siem:write``."""
+        return cast(
+            SiemConnector, self._data(ops.COMPANY_RESUME_SIEM_CONNECTOR, path_params=_connector_path(connector_id))
+        )
+
+    def test(self, connector_id: int) -> SiemTestResult:
+        """Send one real test event (type ``governance.siem_test``) now and return the endpoint's answer.
+        Scope ``governance.siem:write``, ``governance:write`` or ``mail_security.governance:write``.
+
+        The call succeeds whatever the endpoint answered: check ``ok``. ``status`` is the endpoint's HTTP
+        status, ``None`` when nothing was sent or nothing answered; ``error_code`` is ``None`` when the test
+        passed, ``NOT_SENT`` (EmpowSec refused to send, for example a private address), ``NO_RESPONSE`` (the
+        endpoint could not be reached) or ``HTTP_ERROR`` (it answered outside 2xx). A passing test also ends
+        the connector's wait after failures. Up to 5 tests per connector a minute and 30 per organization an
+        hour (:class:`~empowsec.RateLimitError` beyond that).
+        """
+        return cast(
+            SiemTestResult, self._data(ops.COMPANY_TEST_SIEM_CONNECTOR, path_params=_connector_path(connector_id))
+        )
+
     def health(self) -> List[SiemConnectorHealth]:
         """Delivery health of your SIEM connectors. Scope ``governance:read`` or
         ``mail_security.governance:read``."""
         return cast("List[SiemConnectorHealth]", self._data(ops.COMPANY_SIEM_HEALTH))
 
-    def test(self, connector_id: int) -> SiemConnectorTestResult:
-        """Check a connector's configuration. ``status`` in the result is 202 (accepted) or 422
-        (configuration problem, explained in ``body``). Scope ``governance:write`` or
-        ``mail_security.governance:write``."""
+    def deliveries(
+        self, connector_id: int, *, status: Optional[SiemDeliveryStatus] = None, limit: Optional[int] = None
+    ) -> List[SiemDelivery]:
+        """The connector's deliveries, newest first. Scope ``governance.siem:write``, ``governance:read`` or
+        ``mail_security.governance:read``.
+
+        Args:
+            status: Only ``pending``, ``sending``, ``delivered``, ``failed`` (tried again at
+                ``next_attempt_at``), ``dead_letter`` (given up) or ``disabled`` (not sent) deliveries.
+            limit: Number of deliveries, 1-250 (default 50).
+        """
         return cast(
-            SiemConnectorTestResult,
-            self._data(ops.COMPANY_TEST_SIEM_CONNECTOR, path_params={"connector": connector_id}),
+            "List[SiemDelivery]",
+            self._data(
+                ops.COMPANY_LIST_SIEM_DELIVERIES,
+                path_params=_connector_path(connector_id),
+                params=_deliveries_params(status, limit),
+            ),
         )
+
+    def retry_deliveries(self, connector_id: int) -> SiemRetryResult:
+        """Queue every ``failed``, ``dead_letter`` and ``disabled`` delivery of the connector again, each with
+        a fresh set of attempts (sent now, or on resume when paused). Expired events are not resent.
+        Scope ``governance.siem:write``."""
+        return cast(
+            SiemRetryResult,
+            self._data(ops.COMPANY_RETRY_SIEM_DELIVERIES, path_params=_connector_path(connector_id)),
+        )
+
+    def retry_delivery(self, connector_id: int, delivery_id: int) -> SiemRetryResult:
+        """Queue one ``failed``, ``dead_letter`` or ``disabled`` delivery again. ``retried`` is 0 when it was
+        in another state or has expired. Scope ``governance.siem:write``."""
+        path = {"connector": connector_id, "delivery": delivery_id}
+        return cast(SiemRetryResult, self._data(ops.COMPANY_RETRY_SIEM_DELIVERY, path_params=path))
 
 
 class EvidenceExports(SyncResource):
     def list(self) -> List[EvidenceExport]:
-        """The latest 100 evidence exports and their status. Scope ``governance:read`` or
-        ``mail_security.governance:read``."""
+        """The latest 100 evidence exports and their status. ``status`` is ``expired`` once ``expires_at``
+        has passed. Scope ``governance:read`` or ``mail_security.governance:read``."""
         return cast("List[EvidenceExport]", self._data(ops.COMPANY_LIST_EVIDENCE_EXPORTS))
 
     def create(
         self,
         *,
-        from_date: Omittable[Optional[DateLike]] = NOT_GIVEN,
-        to_date: Omittable[Optional[DateLike]] = NOT_GIVEN,
+        from_date: Omittable[Optional[DateTimeLike]] = NOT_GIVEN,
+        to_date: Omittable[Optional[DateTimeLike]] = NOT_GIVEN,
         capability: Omittable[Optional[str]] = NOT_GIVEN,
         event_type: Omittable[Optional[str]] = NOT_GIVEN,
         pack_id: Omittable[Optional[int]] = NOT_GIVEN,
     ) -> EvidenceExportCreated:
-        """Create a signed evidence export for auditors. Scope ``governance:write`` or
-        ``mail_security.governance:write``.
+        """Create an evidence export for auditors: a JSON file of up to 5,000 evidence events with its
+        SHA-256 checksum. It is ``ready`` at once; fetch it with :meth:`download`. Scope ``governance:write``
+        or ``mail_security.governance:write``.
 
-        ``to_date`` as a date alone means 00:00 UTC of that day: evidence from later that day is left
-        out, so pass the following day to include it. ``pack_id`` must be an enabled compliance pack.
+        Args:
+            from_date: Only evidence on or after this moment; a date alone means 00:00 UTC of that day.
+            to_date: Only evidence up to this moment. A date alone includes that whole day (UTC); a
+                ``datetime`` includes evidence up to and including that moment.
+            pack_id: Export for one compliance pack; it must be enabled for your company.
+
+        Dates are ``datetime.date``, ``datetime.datetime`` or ISO 8601 strings (see
+        :data:`empowsec._types.DateTimeLike`); other spellings, or ``to_date`` before ``from_date``,
+        raise :class:`~empowsec.ValidationError`.
         """
         body = _export_body(from_date, to_date, capability, event_type, pack_id)
         return cast(EvidenceExportCreated, self._data(ops.COMPANY_CREATE_EVIDENCE_EXPORT, json=body))
+
+    def download(self, export_id: int) -> EvidenceExportFile:
+        """Download the file of a ``ready`` export. Scope ``governance:read`` or
+        ``mail_security.governance:read``.
+
+        Returns an :class:`~empowsec.EvidenceExportFile` with the exact bytes (``content``), the
+        ``filename`` and the ``checksum_sha256`` the server sent. Call its ``verify()`` to check the SHA-256
+        of the bytes before you use or pass on the file. Each download is recorded as a
+        ``governance.evidence_export_downloaded`` evidence event with your credential as the actor.
+
+        Raises :class:`~empowsec.NotFoundError` (no such export), :class:`~empowsec.ConflictError`
+        ``EXPORT_NOT_READY`` (pending or failed) or :class:`~empowsec.GoneError` ``EXPORT_EXPIRED`` /
+        ``EXPORT_FILE_UNAVAILABLE`` (create a new export).
+        """
+        response = self._response(ops.COMPANY_DOWNLOAD_EVIDENCE_EXPORT, path_params={"export": export_id})
+        return EvidenceExportFile.from_response(export_id, response)
 
 
 class Governance(SyncResource):
@@ -431,7 +643,7 @@ class Governance(SyncResource):
     def evidence(
         self,
         *,
-        from_date: Optional[DateLike] = None,
+        from_date: Optional[DateTimeLike] = None,
         to_date: Optional[DateTimeLike] = None,
         capability: Optional[str] = None,
         event_type: Optional[str] = None,
@@ -445,11 +657,15 @@ class Governance(SyncResource):
         ``mail_security.governance:read``.
 
         Args:
-            from_date: Only events on or after this date.
-            to_date: Only events up to this moment. A date alone means 00:00 UTC of that day, so events
-                later that day are left out: pass the next day or a ``datetime`` to include it.
+            from_date: Only events on or after this moment; a date alone means 00:00 UTC of that day.
+            to_date: Only events up to this moment. A date alone includes that whole day (UTC); a
+                ``datetime`` includes events up to and including that moment.
             actor_email_hash: SHA-256 (hex) of the actor's e-mail address.
             limit: Number of events, 1-250 (default 100).
+
+        Dates are ``datetime.date``, ``datetime.datetime`` or ISO 8601 strings (``YYYY-MM-DD`` or
+        ``YYYY-MM-DDTHH:MM[:SS[.ffffff]]`` with ``Z`` or an offset); other spellings, or ``to_date`` before
+        ``from_date``, raise :class:`~empowsec.ValidationError`.
         """
         params = _evidence_params(
             from_date,
@@ -639,16 +855,128 @@ class AsyncComplianceControls(AsyncResource):
 
 
 class AsyncSiemConnectors(AsyncResource):
+    """See :class:`SiemConnectors`."""
+
+    async def list(self) -> List[SiemConnector]:
+        """See :meth:`SiemConnectors.list`."""
+        return cast("List[SiemConnector]", await self._data(ops.COMPANY_LIST_SIEM_CONNECTORS))
+
+    async def create(
+        self,
+        *,
+        name: str,
+        type: SiemConnectorType,
+        endpoint_url: str,
+        token: Omittable[str] = NOT_GIVEN,
+        authorization_header: Omittable[str] = NOT_GIVEN,
+        signing_secret: Omittable[str] = NOT_GIVEN,
+        filters: Omittable[SiemConnectorFiltersInput] = NOT_GIVEN,
+    ) -> SiemConnector:
+        """See :meth:`SiemConnectors.create`."""
+        body = build_body(
+            {
+                "name": name,
+                "type": type,
+                "endpoint_url": endpoint_url,
+                "token": token,
+                "authorization_header": authorization_header,
+                "signing_secret": signing_secret,
+                "filters": filters,
+            }
+        )
+        return cast(SiemConnector, await self._data(ops.COMPANY_CREATE_SIEM_CONNECTOR, json=body))
+
+    async def get(self, connector_id: int) -> SiemConnector:
+        """See :meth:`SiemConnectors.get`."""
+        return cast(
+            SiemConnector,
+            await self._data(ops.COMPANY_GET_SIEM_CONNECTOR, path_params=_connector_path(connector_id)),
+        )
+
+    async def update(
+        self,
+        connector_id: int,
+        *,
+        name: Omittable[str] = NOT_GIVEN,
+        endpoint_url: Omittable[Optional[str]] = NOT_GIVEN,
+        token: Omittable[Optional[str]] = NOT_GIVEN,
+        authorization_header: Omittable[Optional[str]] = NOT_GIVEN,
+        remove_authorization_header: Omittable[bool] = NOT_GIVEN,
+        signing_secret: Omittable[Optional[str]] = NOT_GIVEN,
+        remove_signing_secret: Omittable[bool] = NOT_GIVEN,
+        filters: Omittable[SiemConnectorFiltersInput] = NOT_GIVEN,
+    ) -> SiemConnector:
+        """See :meth:`SiemConnectors.update` (changing ``endpoint_url`` needs the saved credential again)."""
+        body = build_body(
+            {
+                "name": name,
+                "endpoint_url": endpoint_url,
+                "token": token,
+                "authorization_header": authorization_header,
+                "remove_authorization_header": remove_authorization_header,
+                "signing_secret": signing_secret,
+                "remove_signing_secret": remove_signing_secret,
+                "filters": filters,
+            }
+        )
+        return cast(
+            SiemConnector,
+            await self._data(ops.COMPANY_UPDATE_SIEM_CONNECTOR, path_params=_connector_path(connector_id), json=body),
+        )
+
+    async def delete(self, connector_id: int) -> None:
+        """See :meth:`SiemConnectors.delete`."""
+        await self._request(ops.COMPANY_DELETE_SIEM_CONNECTOR, path_params=_connector_path(connector_id))
+
+    async def pause(self, connector_id: int) -> SiemConnector:
+        """See :meth:`SiemConnectors.pause`."""
+        return cast(
+            SiemConnector,
+            await self._data(ops.COMPANY_PAUSE_SIEM_CONNECTOR, path_params=_connector_path(connector_id)),
+        )
+
+    async def resume(self, connector_id: int) -> SiemConnector:
+        """See :meth:`SiemConnectors.resume`."""
+        return cast(
+            SiemConnector,
+            await self._data(ops.COMPANY_RESUME_SIEM_CONNECTOR, path_params=_connector_path(connector_id)),
+        )
+
+    async def test(self, connector_id: int) -> SiemTestResult:
+        """See :meth:`SiemConnectors.test`."""
+        return cast(
+            SiemTestResult,
+            await self._data(ops.COMPANY_TEST_SIEM_CONNECTOR, path_params=_connector_path(connector_id)),
+        )
+
     async def health(self) -> List[SiemConnectorHealth]:
         """See :meth:`SiemConnectors.health`."""
         return cast("List[SiemConnectorHealth]", await self._data(ops.COMPANY_SIEM_HEALTH))
 
-    async def test(self, connector_id: int) -> SiemConnectorTestResult:
-        """See :meth:`SiemConnectors.test`."""
+    async def deliveries(
+        self, connector_id: int, *, status: Optional[SiemDeliveryStatus] = None, limit: Optional[int] = None
+    ) -> List[SiemDelivery]:
+        """See :meth:`SiemConnectors.deliveries`."""
         return cast(
-            SiemConnectorTestResult,
-            await self._data(ops.COMPANY_TEST_SIEM_CONNECTOR, path_params={"connector": connector_id}),
+            "List[SiemDelivery]",
+            await self._data(
+                ops.COMPANY_LIST_SIEM_DELIVERIES,
+                path_params=_connector_path(connector_id),
+                params=_deliveries_params(status, limit),
+            ),
         )
+
+    async def retry_deliveries(self, connector_id: int) -> SiemRetryResult:
+        """See :meth:`SiemConnectors.retry_deliveries`."""
+        return cast(
+            SiemRetryResult,
+            await self._data(ops.COMPANY_RETRY_SIEM_DELIVERIES, path_params=_connector_path(connector_id)),
+        )
+
+    async def retry_delivery(self, connector_id: int, delivery_id: int) -> SiemRetryResult:
+        """See :meth:`SiemConnectors.retry_delivery`."""
+        path = {"connector": connector_id, "delivery": delivery_id}
+        return cast(SiemRetryResult, await self._data(ops.COMPANY_RETRY_SIEM_DELIVERY, path_params=path))
 
 
 class AsyncEvidenceExports(AsyncResource):
@@ -659,8 +987,8 @@ class AsyncEvidenceExports(AsyncResource):
     async def create(
         self,
         *,
-        from_date: Omittable[Optional[DateLike]] = NOT_GIVEN,
-        to_date: Omittable[Optional[DateLike]] = NOT_GIVEN,
+        from_date: Omittable[Optional[DateTimeLike]] = NOT_GIVEN,
+        to_date: Omittable[Optional[DateTimeLike]] = NOT_GIVEN,
         capability: Omittable[Optional[str]] = NOT_GIVEN,
         event_type: Omittable[Optional[str]] = NOT_GIVEN,
         pack_id: Omittable[Optional[int]] = NOT_GIVEN,
@@ -668,6 +996,11 @@ class AsyncEvidenceExports(AsyncResource):
         """See :meth:`EvidenceExports.create`."""
         body = _export_body(from_date, to_date, capability, event_type, pack_id)
         return cast(EvidenceExportCreated, await self._data(ops.COMPANY_CREATE_EVIDENCE_EXPORT, json=body))
+
+    async def download(self, export_id: int) -> EvidenceExportFile:
+        """See :meth:`EvidenceExports.download`; call ``verify()`` on the result."""
+        response = await self._response(ops.COMPANY_DOWNLOAD_EVIDENCE_EXPORT, path_params={"export": export_id})
+        return EvidenceExportFile.from_response(export_id, response)
 
 
 class AsyncGovernance(AsyncResource):
@@ -683,7 +1016,7 @@ class AsyncGovernance(AsyncResource):
     async def evidence(
         self,
         *,
-        from_date: Optional[DateLike] = None,
+        from_date: Optional[DateTimeLike] = None,
         to_date: Optional[DateTimeLike] = None,
         capability: Optional[str] = None,
         event_type: Optional[str] = None,

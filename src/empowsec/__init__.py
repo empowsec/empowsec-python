@@ -19,16 +19,19 @@ from . import models
 from ._client import AsyncCompanyClient, AsyncPartnerClient, CompanyClient, PartnerClient
 from ._types import NOT_GIVEN, NotGiven
 from ._version import __version__
+from .downloads import EvidenceExportFile
 from .errors import (
     APIConnectionError,
     APIError,
     APITimeoutError,
     AuthenticationError,
     BadRequestError,
+    ChecksumMismatchError,
     ConfigurationError,
     ConflictError,
     EmpowSecError,
     ErrorCode,
+    GoneError,
     InternalServerError,
     InvitationSentError,
     NotFoundError,
@@ -50,11 +53,14 @@ __all__ = [
     "AsyncPartnerClient",
     "AuthenticationError",
     "BadRequestError",
+    "ChecksumMismatchError",
     "CompanyClient",
     "ConfigurationError",
     "ConflictError",
     "EmpowSecError",
     "ErrorCode",
+    "EvidenceExportFile",
+    "GoneError",
     "InternalServerError",
     "InvitationSentError",
     "NotFoundError",

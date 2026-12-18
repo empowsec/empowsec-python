@@ -51,7 +51,9 @@ DateLike = Union[_dt.date, str]
 """A calendar date: a :class:`datetime.date` or a ``YYYY-MM-DD`` string."""
 
 DateTimeLike = Union[_dt.datetime, _dt.date, str]
-"""A date or a moment: :class:`datetime.datetime`, :class:`datetime.date` or an ISO 8601 string."""
+"""A date or a moment: :class:`datetime.datetime`, :class:`datetime.date` or a string, either ``YYYY-MM-DD``
+or ISO 8601 ``YYYY-MM-DDTHH:MM[:SS[.ffffff]]`` with ``Z`` or an offset (none means UTC). A ``datetime``
+without a time zone is sent as is, so the API reads it as UTC. Other spellings answer 422."""
 
 SeatLimitTypeInput = Literal["hard", "soft", "unlimited"]
 """How a company seat limit is enforced (the same as :data:`empowsec.models.SeatLimitType`)."""

@@ -38,6 +38,8 @@ _R = "/api/v1/reseller"
 _C = "/api/v1/company"
 _GOV_READ = ("governance:read", "mail_security.governance:read")
 _GOV_WRITE = ("governance:write", "mail_security.governance:write")
+_SIEM = "governance.siem:write"
+_SIEM_PATH = f"{_C}/governance/siem-connectors/{{connector}}"
 
 # Partner (Reseller) API --------------------------------------------------------------------------------
 PARTNER_ISSUE_TOKEN = _op("partnerIssueToken", "POST", f"{_R}/oauth/token")
@@ -119,14 +121,29 @@ COMPANY_GET_CONTROL_EVIDENCE = _op(
     *_GOV_READ,
 )
 COMPANY_SIEM_HEALTH = _op("companySiemHealth", "GET", f"{_C}/governance/siem-connectors/health", *_GOV_READ)
-COMPANY_TEST_SIEM_CONNECTOR = _op(
-    "companyTestSiemConnector", "POST", f"{_C}/governance/siem-connectors/{{connector}}/test", *_GOV_WRITE
+COMPANY_LIST_SIEM_CONNECTORS = _op(
+    "companyListSiemConnectors", "GET", f"{_C}/governance/siem-connectors", _SIEM, *_GOV_READ
+)
+COMPANY_CREATE_SIEM_CONNECTOR = _op("companyCreateSiemConnector", "POST", f"{_C}/governance/siem-connectors", _SIEM)
+COMPANY_GET_SIEM_CONNECTOR = _op("companyGetSiemConnector", "GET", _SIEM_PATH, _SIEM, *_GOV_READ)
+COMPANY_UPDATE_SIEM_CONNECTOR = _op("companyUpdateSiemConnector", "PATCH", _SIEM_PATH, _SIEM)
+COMPANY_DELETE_SIEM_CONNECTOR = _op("companyDeleteSiemConnector", "DELETE", _SIEM_PATH, _SIEM)
+COMPANY_PAUSE_SIEM_CONNECTOR = _op("companyPauseSiemConnector", "POST", f"{_SIEM_PATH}/pause", _SIEM)
+COMPANY_RESUME_SIEM_CONNECTOR = _op("companyResumeSiemConnector", "POST", f"{_SIEM_PATH}/resume", _SIEM)
+COMPANY_TEST_SIEM_CONNECTOR = _op("companyTestSiemConnector", "POST", f"{_SIEM_PATH}/test", _SIEM, *_GOV_WRITE)
+COMPANY_LIST_SIEM_DELIVERIES = _op("companyListSiemDeliveries", "GET", f"{_SIEM_PATH}/deliveries", _SIEM, *_GOV_READ)
+COMPANY_RETRY_SIEM_DELIVERIES = _op("companyRetrySiemDeliveries", "POST", f"{_SIEM_PATH}/deliveries/retry", _SIEM)
+COMPANY_RETRY_SIEM_DELIVERY = _op(
+    "companyRetrySiemDelivery", "POST", f"{_SIEM_PATH}/deliveries/{{delivery}}/retry", _SIEM
 )
 COMPANY_LIST_EVIDENCE_EXPORTS = _op(
     "companyListEvidenceExports", "GET", f"{_C}/governance/evidence-exports", *_GOV_READ
 )
 COMPANY_CREATE_EVIDENCE_EXPORT = _op(
     "companyCreateEvidenceExport", "POST", f"{_C}/governance/evidence-exports", *_GOV_WRITE
+)
+COMPANY_DOWNLOAD_EVIDENCE_EXPORT = _op(
+    "companyDownloadEvidenceExport", "GET", f"{_C}/governance/evidence-exports/{{export}}/download", *_GOV_READ
 )
 
 OPERATIONS: dict[str, Operation] = {

@@ -46,7 +46,12 @@ __all__ = [
     "DeadAccountStatus",
     "DeadAccountTimestamps",
     "DeadAccountUser",
+    "EvidenceBundleCompany",
+    "EvidenceBundleEvent",
+    "EvidenceBundlePack",
+    "EvidenceBundlePrivacy",
     "EvidenceExport",
+    "EvidenceExportBundle",
     "EvidenceExportCreated",
     "EvidenceMatrixRow",
     "GovernanceCapabilities",
@@ -93,8 +98,20 @@ __all__ = [
     "SeatLimitType",
     "SeatSummary",
     "SeatSyncResult",
+    "SiemCapability",
+    "SiemConnector",
+    "SiemConnectorCredentials",
+    "SiemConnectorFilters",
+    "SiemConnectorFiltersInput",
     "SiemConnectorHealth",
-    "SiemConnectorTestResult",
+    "SiemConnectorLastTest",
+    "SiemConnectorType",
+    "SiemDelivery",
+    "SiemDeliveryStatus",
+    "SiemRetryResult",
+    "SiemSeverity",
+    "SiemTestErrorCode",
+    "SiemTestResult",
     "SmsByCampaign",
     "SmsByDepartment",
     "SmsMonth",
@@ -125,6 +142,14 @@ SeatLimitType = Literal["hard", "soft", "unlimited"]
 """How a company seat limit is enforced (request value; answers may also carry ``None``)."""
 DeadAccountStatus = Literal["active", "suspected", "inactive", "removal_blocked", "removed"]
 GovernanceMode = Literal["all", "generic_controls", "cyber_insurance", "framework_crosswalk"]
+SiemConnectorType = Literal["webhook", "splunk_hec", "sentinel_log_analytics", "elastic_ecs"]
+"""The types of SIEM connector that can be created (older connectors may carry another type)."""
+SiemCapability = Literal["phishing", "training", "risk", "mail_security", "governance"]
+SiemSeverity = Literal["info", "warning", "critical"]
+SiemDeliveryStatus = Literal["pending", "sending", "delivered", "failed", "dead_letter", "disabled"]
+SiemTestErrorCode = Literal["NOT_SENT", "NO_RESPONSE", "HTTP_ERROR"]
+"""Why a connector test failed: ``NOT_SENT`` (EmpowSec refused to send), ``NO_RESPONSE`` (the endpoint could
+not be reached) or ``HTTP_ERROR`` (it answered outside 2xx)."""
 
 
 # Shared ------------------------------------------------------------------------------------------------
@@ -523,7 +548,12 @@ class _BulkUserRowBase(TypedDict):
 
 
 class BulkUserRow(_BulkUserRowBase, total=False):
-    """``status`` is ``created``, ``attached``, ``invitation_sent``, ``skipped`` or ``failed``."""
+    """``status`` is ``created``, ``attached``, ``invitation_sent``, ``skipped`` or ``failed``.
+
+    A ``skipped`` row (already a member) has ``code`` ``ALREADY_MEMBER``. A ``failed`` row has ``reason`` and
+    usually ``code``, for example ``ADMIN_PROTECTED`` or ``EMAIL_ALREADY_EXISTS`` (the account was created
+    elsewhere at the same moment: send the row again).
+    """
 
     id: int
     code: str
@@ -1015,11 +1045,108 @@ class SiemConnectorHealth(TypedDict):
     dead_letter_count: Optional[int]
 
 
-class SiemConnectorTestResult(TypedDict):
-    """``status`` is 202 when the configuration was accepted, 422 for a configuration problem."""
+class SiemConnectorCredentials(TypedDict):
+    """Whether secrets are saved; the secrets themselves are never returned."""
 
-    status: int
+    authorization_set: bool
+    signing_secret_set: bool
+
+
+class SiemConnectorFilters(TypedDict):
+    """Which events a connector receives. An empty list means all; an event is sent when it matches every
+    non-empty list."""
+
+    capabilities: list[str]
+    event_types: list[str]
+    severities: list[str]
+
+
+class SiemConnectorFiltersInput(TypedDict, total=False):
+    """The ``filters`` of :meth:`~empowsec.resources.company.SiemConnectors.create` and ``update``."""
+
+    capabilities: list[SiemCapability]
+    event_types: list[str]
+    severities: list[SiemSeverity]
+
+
+class SiemConnectorLastTest(TypedDict):
+    at: Optional[str]
+    status: Optional[str]
+    """``passed`` or ``failed``; ``None`` before the first test."""
+    http_status: Optional[int]
+    error: Optional[str]
+
+
+class SiemConnector(TypedDict):
+    """A SIEM connector. ``endpoint_url`` is never the full saved address: only ``scheme://host[:port]``,
+    followed by ``/...`` (an ellipsis character) when the address has a path, query or fragment."""
+
+    id: int
+    name: str
+    type: str
+    status: str
+    """``active``, ``paused`` or ``failing`` (waits until ``next_attempt_at``)."""
+    enabled: bool
+    endpoint_url: Optional[str]
+    endpoint_host: Optional[str]
+    endpoint_url_masked: bool
+    schema_profile: Optional[str]
+    credentials: SiemConnectorCredentials
+    filters: SiemConnectorFilters
+    delivery_state: Optional[str]
+    last_delivery_at: Optional[str]
+    last_error: Optional[str]
+    last_error_at: Optional[str]
+    consecutive_failures: int
+    next_attempt_at: Optional[str]
+    backlog_count: int
+    failed_count: int
+    dead_letter_count: Optional[int]
+    last_test: SiemConnectorLastTest
+    created_at: Optional[str]
+    updated_at: Optional[str]
+
+
+class SiemDelivery(TypedDict):
+    """One event sent (or to be sent) to a connector. ``status`` is one of :data:`SiemDeliveryStatus`."""
+
+    id: int
+    connector_id: Optional[int]
+    event_id: Optional[str]
+    event_type: str
+    status: str
+    attempt_count: int
+    max_attempts: int
+    response_status: Optional[int]
+    last_error: Optional[str]
+    next_attempt_at: Optional[str]
+    delivered_at: Optional[str]
+    dead_lettered_at: Optional[str]
+    created_at: Optional[str]
+    updated_at: Optional[str]
+
+
+class SiemTestResult(TypedDict):
+    """The answer of a connector test: one real test event was sent.
+
+    ``ok`` says whether the endpoint accepted it; ``status`` is the endpoint's HTTP status (``None`` when
+    nothing was sent or nothing answered); ``error_code`` is ``None`` when it passed, otherwise one of
+    :data:`SiemTestErrorCode`.
+    """
+
+    ok: bool
+    status: Optional[int]
     body: str
+    error: Optional[str]
+    error_code: Optional[str]
+    event_id: str
+    event_type: str
+    tested_at: str
+
+
+class SiemRetryResult(TypedDict):
+    retried: int
+    """Number of deliveries queued again."""
 
 
 class EvidenceExport(TypedDict):
@@ -1030,6 +1157,49 @@ class EvidenceExport(TypedDict):
     generated_at: Optional[str]
     expires_at: Optional[str]
     metadata: Union[JsonObject, list[Any]]
+
+
+class EvidenceBundleCompany(TypedDict):
+    id: int
+    name: str
+
+
+class EvidenceBundlePack(TypedDict):
+    id: int
+    slug: str
+    version: Optional[str]
+    framework: Optional[str]
+
+
+class EvidenceBundlePrivacy(TypedDict):
+    profile: str
+    full_message_exported: bool
+    attachment_contents_exported: bool
+
+
+class EvidenceBundleEvent(TypedDict):
+    id: str
+    event_type: str
+    capability: str
+    severity: Optional[str]
+    occurred_at: Optional[str]
+    payload_hash: Optional[str]
+    checksum_sha256: str
+
+
+class EvidenceExportBundle(TypedDict):
+    """The file of an evidence export (:meth:`~empowsec.EvidenceExportFile.json`)."""
+
+    schema_version: str
+    generated_at: str
+    company: EvidenceBundleCompany
+    pack: Optional[EvidenceBundlePack]
+    filters: Union[JsonObject, list[Any]]
+    privacy: EvidenceBundlePrivacy
+    events: list[EvidenceBundleEvent]
+    generated_by: JsonObject
+    """``{"user_id": ..., "email_hash": ...}`` for a person, ``{"system": True}`` for the Company API."""
+    disclaimer: str
 
 
 class EvidenceExportCreated(TypedDict):

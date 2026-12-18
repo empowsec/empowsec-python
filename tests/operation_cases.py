@@ -12,7 +12,9 @@ from typing import Any, Literal, Optional
 
 from spec_helpers import request_example
 
-Result = Literal["data", "page", "message", "raw"]
+Result = Literal["data", "page", "message", "raw", "none", "file"]
+"""What the method returns: ``data`` of the answer, a page, its ``message``, the whole body, ``None``
+(204 No Content) or a downloaded file."""
 
 
 @dataclass(frozen=True)
@@ -336,12 +338,71 @@ CASES: list[Case] = [
     Case("companyListCompliancePacks", "company", "governance.compliance_packs.list"),
     Case("companyGetControlEvidence", "company", "governance.controls.evidence", args=(31,), path={"control": 31}),
     Case("companySiemHealth", "company", "governance.siem_connectors.health"),
+    Case("companyListSiemConnectors", "company", "governance.siem_connectors.list"),
+    Case(
+        "companyCreateSiemConnector",
+        "company",
+        "governance.siem_connectors.create",
+        kwargs={
+            "name": "Splunk production",
+            "type": "splunk_hec",
+            "endpoint_url": "https://splunk.example.com:8088/services/collector/event",
+            "token": "11111111-2222-3333-4444-555555555555",
+            "filters": {"severities": ["warning", "critical"]},
+        },
+        use_spec_body=True,
+    ),
+    Case("companyGetSiemConnector", "company", "governance.siem_connectors.get", args=(7,), path={"connector": 7}),
+    Case(
+        "companyUpdateSiemConnector",
+        "company",
+        "governance.siem_connectors.update",
+        args=(7,),
+        kwargs={"name": "Splunk EU", "remove_signing_secret": True},
+        path={"connector": 7},
+        use_spec_body=True,
+    ),
+    Case(
+        "companyDeleteSiemConnector",
+        "company",
+        "governance.siem_connectors.delete",
+        args=(7,),
+        path={"connector": 7},
+        result="none",
+    ),
+    Case("companyPauseSiemConnector", "company", "governance.siem_connectors.pause", args=(7,), path={"connector": 7}),
+    Case(
+        "companyResumeSiemConnector", "company", "governance.siem_connectors.resume", args=(7,), path={"connector": 7}
+    ),
     Case(
         "companyTestSiemConnector",
         "company",
         "governance.siem_connectors.test",
         args=(7,),
         path={"connector": 7},
+    ),
+    Case(
+        "companyListSiemDeliveries",
+        "company",
+        "governance.siem_connectors.deliveries",
+        args=(7,),
+        kwargs={"status": "dead_letter", "limit": 50},
+        path={"connector": 7},
+        query={"status": "dead_letter", "limit": "50"},
+    ),
+    Case(
+        "companyRetrySiemDeliveries",
+        "company",
+        "governance.siem_connectors.retry_deliveries",
+        args=(7,),
+        path={"connector": 7},
+    ),
+    Case(
+        "companyRetrySiemDelivery",
+        "company",
+        "governance.siem_connectors.retry_delivery",
+        args=(7, 9001),
+        path={"connector": 7, "delivery": 9001},
     ),
     Case("companyListEvidenceExports", "company", "governance.exports.list"),
     Case(
@@ -350,5 +411,13 @@ CASES: list[Case] = [
         "governance.exports.create",
         kwargs={"from_date": dt.date(2026, 11, 1), "to_date": "2026-11-30", "capability": "mail_security"},
         use_spec_body=True,
+    ),
+    Case(
+        "companyDownloadEvidenceExport",
+        "company",
+        "governance.exports.download",
+        args=(16,),
+        path={"export": 16},
+        result="file",
     ),
 ]

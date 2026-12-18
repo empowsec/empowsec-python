@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional, Union
 
+import httpx
+
 from .._base_client import AsyncTransport, ClientCredentials, SyncTransport
 from .._operations import Operation
 from ..errors import ConfigurationError
@@ -62,6 +64,10 @@ class SyncResource:
     ) -> Any:
         return self._transport.request(operation, path_params=path_params, params=params, json=json)
 
+    def _response(self, operation: Operation, *, path_params: Optional[Mapping[str, Any]] = None) -> httpx.Response:
+        """The successful response itself, for answers that are files rather than JSON data."""
+        return self._transport.send(operation, path_params=path_params)
+
     def _data(
         self,
         operation: Operation,
@@ -100,6 +106,12 @@ class AsyncResource:
         json: Optional[Mapping[str, Any]] = None,
     ) -> Any:
         return await self._transport.request(operation, path_params=path_params, params=params, json=json)
+
+    async def _response(
+        self, operation: Operation, *, path_params: Optional[Mapping[str, Any]] = None
+    ) -> httpx.Response:
+        """The successful response itself, for answers that are files rather than JSON data."""
+        return await self._transport.send(operation, path_params=path_params)
 
     async def _data(
         self,

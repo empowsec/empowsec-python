@@ -21,6 +21,7 @@ from empowsec import (
     CompanyClient,
     ConflictError,
     ErrorCode,
+    GoneError,
     InternalServerError,
     InvitationSentError,
     NotFoundError,
@@ -38,6 +39,8 @@ STATUS_CLASSES: dict[int, type[APIError]] = {
     401: AuthenticationError,
     403: PermissionDeniedError,
     404: NotFoundError,
+    409: ConflictError,
+    410: GoneError,
     422: UnprocessableEntityError,
     429: RateLimitError,
 }

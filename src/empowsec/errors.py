@@ -18,10 +18,12 @@ __all__ = [
     "APITimeoutError",
     "AuthenticationError",
     "BadRequestError",
+    "ChecksumMismatchError",
     "ConfigurationError",
     "ConflictError",
     "EmpowSecError",
     "ErrorCode",
+    "GoneError",
     "InternalServerError",
     "InvitationSentError",
     "NotFoundError",
@@ -67,9 +69,23 @@ class ErrorCode:
     EMAIL_DOMAIN_NOT_OWNED = "EMAIL_DOMAIN_NOT_OWNED"
     EMPLOYEE_EMAIL_LOCKED = "EMPLOYEE_EMAIL_LOCKED"
     USER_ABOVE_OWN = "USER_ABOVE_OWN"
+    ALREADY_MEMBER = "ALREADY_MEMBER"
+    """The address is already a member of the company (422 from ``create``; the ``code`` of a ``skipped``
+    bulk row)."""
+    EMAIL_ALREADY_EXISTS = "EMAIL_ALREADY_EXISTS"
+    """A ``failed`` bulk row: the account was created elsewhere at the same moment; send the row again."""
     # Company API
     ADMIN_PROTECTED = "ADMIN_PROTECTED"
     MANAGEMENT_ROLE_SCOPE_REQUIRED = "MANAGEMENT_ROLE_SCOPE_REQUIRED"
+    # Company API: governance
+    SIEM_CONNECTOR_LIMIT_REACHED = "SIEM_CONNECTOR_LIMIT_REACHED"
+    """422: the organization already has the most SIEM connectors it can have (10)."""
+    EXPORT_NOT_READY = "EXPORT_NOT_READY"
+    """409: the evidence export is pending or failed."""
+    EXPORT_EXPIRED = "EXPORT_EXPIRED"
+    """410: the evidence export is past ``expires_at``; create a new export."""
+    EXPORT_FILE_UNAVAILABLE = "EXPORT_FILE_UNAVAILABLE"
+    """410: the file of the evidence export is no longer available; create a new export."""
 
 
 class EmpowSecError(Exception):
@@ -182,7 +198,12 @@ class NotFoundError(APIError):
 
 
 class ConflictError(APIError):
-    """HTTP 409."""
+    """HTTP 409, for example ``EXPORT_NOT_READY`` when downloading an evidence export."""
+
+
+class GoneError(APIError):
+    """HTTP 410: the resource existed but is gone for good, for example an evidence export that
+    expired (``EXPORT_EXPIRED``) or whose file is no longer available (``EXPORT_FILE_UNAVAILABLE``)."""
 
 
 class UnprocessableEntityError(APIError):
@@ -225,3 +246,21 @@ class RateLimitError(APIError):
 
 class InternalServerError(APIError):
     """HTTP 5xx, raised once the client's retries are used up."""
+
+
+class ChecksumMismatchError(EmpowSecError):
+    """A downloaded file does not match its SHA-256 checksum, or there was no checksum to compare.
+
+    Raised by :meth:`empowsec.EvidenceExportFile.verify`. Do not use the file: download it again, and
+    contact EmpowSec support if the mismatch persists.
+
+    Attributes:
+        expected: The checksum the file should have (lower-case hex), or ``None`` when none was known.
+        actual: The SHA-256 (lower-case hex) of the bytes received.
+    """
+
+    def __init__(self, message: str, *, expected: Optional[str], actual: str) -> None:
+        super().__init__(message)
+        self.message = message
+        self.expected = expected
+        self.actual = actual

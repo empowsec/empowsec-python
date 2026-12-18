@@ -14,7 +14,7 @@ mail-security governance evidence.
   status, phishing results, risk scores and governance evidence for audits and cyber insurance.
 
 The client covers every operation of the published
-[OpenAPI description](https://app.empowsec.com/docs/api/openapi.yaml) (51 operations), with
+[OpenAPI description](https://app.empowsec.com/docs/api/openapi.yaml) (62 operations), with
 sync and async clients, OAuth token handling, automatic pagination, retries that honour
 `Retry-After`, and typed exceptions. Its only runtime dependency is [httpx](https://www.python-httpx.org/).
 
@@ -24,6 +24,7 @@ sync and async clients, OAuth token handling, automatic pagination, retries that
 - [Credentials and scopes](#credentials-and-scopes)
 - [Quick start: partners](#quick-start-partners)
 - [Quick start: companies](#quick-start-companies)
+- [Governance: evidence exports and SIEM connectors](#governance-evidence-exports-and-siem-connectors)
 - [Async](#async)
 - [Pagination](#pagination)
 - [Errors](#errors)
@@ -92,8 +93,9 @@ Company API scope `users:assign_management_roles`, which must be selected by nam
 | `reports:read` or `training:read` | `reports.training` |
 | `reports:read` or `phishing:read` | `reports.phishing`, `reports.sms`, `reports.voice`, `reports.risk_scores` |
 | `reports:read` or `mail_security.governance:read` | `reports.governance` |
-| `governance:read` or `mail_security.governance:read` | `governance.evidence`, `governance.compliance_packs.list`, `governance.controls.evidence`, `governance.siem_connectors.health`, `governance.exports.list` |
+| `governance:read` or `mail_security.governance:read` | `governance.evidence`, `governance.compliance_packs.list`, `governance.controls.evidence`, `governance.siem_connectors.health`, `governance.siem_connectors.list`, `governance.siem_connectors.get`, `governance.siem_connectors.deliveries`, `governance.exports.list`, `governance.exports.download` |
 | `governance:write` or `mail_security.governance:write` | `governance.siem_connectors.test`, `governance.exports.create` |
+| `governance.siem:write` | Every `governance.siem_connectors.*` method except `health`: `list`, `get`, `create`, `update`, `delete`, `pause`, `resume`, `test`, `deliveries`, `retry_deliveries`, `retry_delivery` |
 
 The governance endpoints also need the mail security capability on the company's plan. API access
 must be part of the plan (otherwise 403 `API_NOT_INCLUDED`).
@@ -186,7 +188,7 @@ with CompanyClient() as client:
 
     # Governance evidence for auditors (needs mail security)
     events = client.governance.evidence(from_date="2026-11-01", limit=250)
-    export = client.governance.exports.create(from_date="2026-11-01", to_date="2026-12-01")
+    export = client.governance.exports.create(from_date="2026-11-01", to_date="2026-11-30")
     print(export["id"], export["status"], export["checksum_sha256"])
 ```
 
@@ -196,6 +198,74 @@ OAuth instead of an API key:
 client = CompanyClient(client_id="...", client_secret="...", scopes=["users:read", "reports:read"])
 # or set EMPOWSEC_CLIENT_ID and EMPOWSEC_CLIENT_SECRET and call CompanyClient()
 ```
+
+## Governance: evidence exports and SIEM connectors
+
+These endpoints need the mail security capability on the company's plan.
+
+**Evidence exports.** An export is a JSON file of up to 5,000 evidence events, ready at once.
+`download()` returns an `EvidenceExportFile` with the exact bytes (`content`), the `filename` and the
+`checksum_sha256` the server sent (`X-EmpowSec-Checksum-SHA256`). `verify()` compares the SHA-256 of the
+bytes with it, and with a checksum you pass (such as the one in the export list), and raises
+`ChecksumMismatchError` when they differ. Each download is recorded as an evidence event.
+
+```python
+import datetime as dt
+
+from empowsec import CompanyClient
+
+with CompanyClient() as client:
+    export = client.governance.exports.create(
+        from_date=dt.date(2026, 11, 1),
+        to_date=dt.date(2026, 11, 30),  # a date alone includes that whole day (UTC)
+    )
+    file = client.governance.exports.download(export["id"])
+    file.verify(export["checksum_sha256"])  # raises ChecksumMismatchError on a mismatch
+    with open(file.filename or f"evidence-export-{export['id']}.json", "wb") as handle:
+        handle.write(file.content)
+    print(len(file.json()["events"]), "events")
+```
+
+Dates for `governance.evidence()` and `governance.exports.create()` are `datetime.date`,
+`datetime.datetime` or ISO 8601 strings (`2026-11-30` or `2026-11-30T23:59:59+00:00`; a time without
+an offset is UTC). A date alone as `from_date` means 00:00 UTC; as `to_date` it includes that whole day.
+
+**SIEM connectors** send every new evidence event that matches their filters to Splunk (HEC), Microsoft
+Sentinel (through your relay), Elastic or any HTTPS webhook, one request per event. An organization can
+have up to 10. Secrets are write-only: answers only say whether one is set, and `endpoint_url` shows
+`scheme://host[:port]` only.
+
+```python
+import os
+
+from empowsec import CompanyClient
+
+with CompanyClient() as client:  # a key with governance.siem:write
+    connector = client.governance.siem_connectors.create(
+        name="Splunk production",
+        type="splunk_hec",
+        endpoint_url="https://splunk.example.com:8088/services/collector/event",
+        token=os.environ["SPLUNK_HEC_TOKEN"],
+        filters={"severities": ["warning", "critical"]},
+    )
+    result = client.governance.siem_connectors.test(connector["id"])  # sends one real test event
+    if not result["ok"]:
+        print(result["error_code"], result["error"])  # NOT_SENT, NO_RESPONSE or HTTP_ERROR
+
+    # A new address needs the saved credential again (token or authorization_header)
+    client.governance.siem_connectors.update(
+        connector["id"],
+        endpoint_url="https://splunk2.example.com:8088/services/collector/event",
+        token=os.environ["SPLUNK_HEC_TOKEN"],
+    )
+
+    # Find and resend events the SIEM refused
+    for delivery in client.governance.siem_connectors.deliveries(connector["id"], status="dead_letter"):
+        print(delivery["event_type"], delivery["last_error"])
+    client.governance.siem_connectors.retry_deliveries(connector["id"])
+```
+
+`pause()` and `resume()` stop and restart sending; `delete()` removes a connector and its credentials.
 
 ## Async
 
@@ -251,18 +321,22 @@ Every error answer raises a subclass of `empowsec.APIError` with:
 | `AuthenticationError` | 401: missing, wrong, expired or revoked credential; `invalid_client` from the token endpoint |
 | `PermissionDeniedError` | 403: missing scope, `API_NOT_INCLUDED`, `ACCOUNT_SUSPENDED`, `USER_ABOVE_OWN`, no mail security |
 | `NotFoundError` | 404: the resource does not exist or is not yours |
+| `ConflictError` | 409, for example `EXPORT_NOT_READY` |
+| `GoneError` | 410: `EXPORT_EXPIRED`, `EXPORT_FILE_UNAVAILABLE` (create a new export) |
 | `ValidationError` | 422 `VALIDATION_ERROR` |
 | `InvitationSentError` | 422 `INVITATION_SENT` (has `.invitation`) |
-| `UnprocessableEntityError` | Any other 422: `SEAT_LIMIT_REACHED`, `INSUFFICIENT_SEATS`, `LAST_ADMIN`, `ADMIN_PROTECTED`, ... |
+| `UnprocessableEntityError` | Any other 422: `ALREADY_MEMBER`, `SEAT_LIMIT_REACHED`, `INSUFFICIENT_SEATS`, `LAST_ADMIN`, `ADMIN_PROTECTED`, `SIEM_CONNECTOR_LIMIT_REACHED`, ... |
 | `RateLimitError` | 429 after the retries (has `.retry_after`) |
 | `InternalServerError` | 5xx after the retries |
 | `APIConnectionError`, `APITimeoutError` | No answer (network, TLS, timeout) |
 | `ConfigurationError` | Missing credentials, insecure base URL |
+| `ChecksumMismatchError` | `EvidenceExportFile.verify()`: the file does not match its SHA-256 (has `.expected`, `.actual`) |
 
 All of them derive from `empowsec.EmpowSecError`. Error codes: <https://www.empowsec.com/docs/errors>.
 
 `users.bulk_create` returns its per-row result even when no row was created (the API answers 422
-with the same body then); it raises only when the request is refused as a whole.
+with the same body then); it raises only when the request is refused as a whole. A `skipped` row has
+`code` `ALREADY_MEMBER`; a `failed` row with `EMAIL_ALREADY_EXISTS` can be sent again.
 
 ## Retries, rate limits and timeouts
 
@@ -299,7 +373,7 @@ redacted and query strings left out.
 ## Types
 
 Responses are plain `dict` objects described by `TypedDict` classes in `empowsec.models`
-(for example `PartnerCompany`, `CompanyUserDetail`, `GovernanceReport`), so editors complete the
+(for example `PartnerCompany`, `CompanyUserDetail`, `GovernanceReport`, `SiemConnector`), so editors complete the
 field names and mypy/pyright check them. Nothing is validated or dropped at runtime: fields the API
 adds later are kept. Date-times are ISO 8601 strings as the API sends them. The package ships
 `py.typed`.
@@ -332,7 +406,11 @@ python examples/export_phishing_report.py --start 2026-09-01 --end 2026-11-30 -o
 | 403 on governance calls | The company does not have the mail security capability. |
 | `RateLimitError` 429 | More than 60 requests a minute for this credential. Lower concurrency, or raise `max_retries`. |
 | `InvitationSentError` | The address already has an EmpowSec account; the person joins once they accept. |
-| `governance.evidence(to_date=date(...))` misses that day's events | A date alone means 00:00 UTC; pass the next day or a `datetime`. |
+| `ValidationError` on a date | Use `YYYY-MM-DD` or ISO 8601 (`2026-11-30T23:59:59Z`); `to_date` must not be before `from_date`. |
+| `ValidationError` on `token` or `authorization_header` when changing a connector's `endpoint_url` | Send the saved credential again with the new address (it is never sent to an address it was not entered for). |
+| `UnprocessableEntityError` `SIEM_CONNECTOR_LIMIT_REACHED` | The organization has 10 connectors; delete one first. |
+| `GoneError` `EXPORT_EXPIRED` on `exports.download` | The export is past `expires_at`; create a new one. |
+| `ChecksumMismatchError` | The downloaded bytes changed in transit or storage; download again and do not use the file. |
 
 ## Development
 

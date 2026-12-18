@@ -31,6 +31,7 @@ from .errors import (
     ConflictError,
     EmpowSecError,
     ErrorCode,
+    GoneError,
     InternalServerError,
     InvitationSentError,
     NotFoundError,
@@ -274,6 +275,8 @@ def make_error(operation: Operation, response: httpx.Response) -> APIError:
         error_class = NotFoundError
     elif status == 409:
         error_class = ConflictError
+    elif status == 410:
+        error_class = GoneError
     elif status == 422:
         if code == ErrorCode.VALIDATION_ERROR:
             error_class = ValidationError
@@ -474,6 +477,19 @@ class SyncTransport(BaseTransport):
         params: Mapping[str, Any] | None = None,
         json: Optional[Mapping[str, Any]] = None,
     ) -> Any:
+        """Send the request and return the decoded JSON body (``None`` when it is empty)."""
+        response = self.send(operation, path_params=path_params, params=params, json=json)
+        return self._decode_success(operation, response)
+
+    def send(
+        self,
+        operation: Operation,
+        *,
+        path_params: Mapping[str, Any] | None = None,
+        params: Mapping[str, Any] | None = None,
+        json: Optional[Mapping[str, Any]] = None,
+    ) -> httpx.Response:
+        """Send the request with retries and token renewal; return the successful response, body read."""
         url = self.base_url + format_path(operation, path_params)
         query = build_query(params)
         attempt = 0
@@ -505,7 +521,7 @@ class SyncTransport(BaseTransport):
                 self._token.clear()
                 continue
             if response.is_success:
-                return self._decode_success(operation, response)
+                return response
             delay = self._retry_delay_for_status(operation, attempt, response)
             if delay is None:
                 raise make_error(operation, response)
@@ -548,6 +564,19 @@ class AsyncTransport(BaseTransport):
         params: Mapping[str, Any] | None = None,
         json: Optional[Mapping[str, Any]] = None,
     ) -> Any:
+        """Send the request and return the decoded JSON body (``None`` when it is empty)."""
+        response = await self.send(operation, path_params=path_params, params=params, json=json)
+        return self._decode_success(operation, response)
+
+    async def send(
+        self,
+        operation: Operation,
+        *,
+        path_params: Mapping[str, Any] | None = None,
+        params: Mapping[str, Any] | None = None,
+        json: Optional[Mapping[str, Any]] = None,
+    ) -> httpx.Response:
+        """Send the request with retries and token renewal; return the successful response, body read."""
         url = self.base_url + format_path(operation, path_params)
         query = build_query(params)
         attempt = 0
@@ -579,7 +608,7 @@ class AsyncTransport(BaseTransport):
                 self._token.clear()
                 continue
             if response.is_success:
-                return self._decode_success(operation, response)
+                return response
             delay = self._retry_delay_for_status(operation, attempt, response)
             if delay is None:
                 raise make_error(operation, response)

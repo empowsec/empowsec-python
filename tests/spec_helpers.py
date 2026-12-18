@@ -72,7 +72,19 @@ def success_example(operation_id: str) -> tuple[int, Any]:
     for status in sorted(raw["responses"]):
         if status.startswith("2"):
             response = resolve(raw["responses"][status])
+            if "content" not in response:  # 204 No Content
+                return int(status), None
             return int(status), _first_example(response["content"]["application/json"])
+    raise LookupError(operation_id)
+
+
+def success_headers(operation_id: str) -> dict[str, str]:
+    """The example values of the headers of the operation's success answer."""
+    raw = operations()[operation_id].raw
+    for status in sorted(raw["responses"]):
+        if status.startswith("2"):
+            headers = resolve(raw["responses"][status]).get("headers", {})
+            return {name: str(resolve(header)["example"]) for name, header in headers.items() if "example" in header}
     raise LookupError(operation_id)
 
 
