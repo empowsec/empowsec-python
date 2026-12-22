@@ -408,7 +408,7 @@ class BaseTransport:
             request = None
         if isinstance(exc, httpx.TimeoutException):
             return APITimeoutError(f"The request timed out: {exc}", request=request)
-        return APIConnectionError(f"Could not reach the EmpowSec API: {exc}", request=request)
+        return APIConnectionError(f"Could not reach the empowsec API: {exc}", request=request)
 
     @staticmethod
     def _log_request(request: httpx.Request, attempt: int) -> None:

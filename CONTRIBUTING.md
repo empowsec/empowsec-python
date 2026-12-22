@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for helping improve the EmpowSec Python client. Bug reports, documentation fixes and pull
+Thank you for helping improve the empowsec Python client. Bug reports, documentation fixes and pull
 requests are welcome. Security problems go to support@empowsec.com, never to a public issue (see
 [SECURITY.md](SECURITY.md)).
 
@@ -55,7 +55,7 @@ you agree that your contribution is licensed under the [MIT License](LICENSE).
 Releases are published to PyPI by `.github/workflows/publish.yml` with
 [Trusted Publishing](https://docs.pypi.org/trusted-publishers/) (no API token is stored anywhere).
 
-One-time setup, by an owner of the PyPI account of EmpowSec Corporation:
+One-time setup, by an owner of the PyPI account of empowsec Corporation:
 
 1. On PyPI, open *Your projects > Publishing* and add a **pending trusted publisher** for the project
    `empowsec`: owner `empowsec`, repository `empowsec-python`, workflow `publish.yml`, environment

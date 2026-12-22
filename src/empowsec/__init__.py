@@ -1,6 +1,6 @@
-"""Typed Python client for the EmpowSec Partner API and Company API.
+"""Typed Python client for the empowsec Partner API and Company API.
 
-Copyright (c) 2026 EmpowSec Corporation. MIT License.
+Copyright (c) 2026 empowsec Corporation. MIT License.
 
 Quick start::
 

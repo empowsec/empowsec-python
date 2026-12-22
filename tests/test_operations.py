@@ -72,7 +72,7 @@ def _check_request(case: Case, request: httpx.Request) -> None:
     assert request.method == spec_operation.method
     assert dict(request.url.params) == case.query
     assert request.headers["accept"] == "application/json"
-    assert request.headers["user-agent"].startswith("empowsec-python/0.1.0 ")
+    assert request.headers["user-agent"].startswith("empowsec-python/0.1.1 ")
     if spec_operation.scopes:
         key = PARTNER_KEY if case.api == "partner" else COMPANY_KEY
         assert request.headers["authorization"] == f"Bearer {key}"

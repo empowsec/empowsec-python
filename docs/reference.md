@@ -486,7 +486,7 @@ Scope ``governance.siem:write``, ``governance:write`` or ``mail_security.governa
 
 The call succeeds whatever the endpoint answered: check ``ok``. ``status`` is the endpoint's HTTP
 status, ``None`` when nothing was sent or nothing answered; ``error_code`` is ``None`` when the test
-passed, ``NOT_SENT`` (EmpowSec refused to send, for example a private address), ``NO_RESPONSE`` (the
+passed, ``NOT_SENT`` (empowsec refused to send, for example a private address), ``NO_RESPONSE`` (the
 endpoint could not be reached) or ``HTTP_ERROR`` (it answered outside 2xx). A passing test also ends
 the connector's wait after failures. Up to 5 tests per connector a minute and 30 per organization an
 hour (:class:`~empowsec.RateLimitError` beyond that).

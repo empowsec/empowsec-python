@@ -1,4 +1,4 @@
-"""Exceptions raised by the EmpowSec client.
+"""Exceptions raised by the empowsec client.
 
 Every answer outside 2xx becomes an :class:`APIError` subclass chosen by HTTP status, carrying the
 API's machine-readable ``code`` (for example ``SEAT_LIMIT_REACHED``), the ``message``, the
@@ -35,7 +35,7 @@ __all__ = [
 
 
 class ErrorCode:
-    """Error codes the EmpowSec API documents (``error.code``).
+    """Error codes the empowsec API documents (``error.code``).
 
     Plain string constants: compare them with :attr:`APIError.code`. New codes may appear in the API
     at any time, so treat unknown codes like the HTTP status class they arrive with.
@@ -216,7 +216,7 @@ class ValidationError(UnprocessableEntityError):
 
 
 class InvitationSentError(UnprocessableEntityError):
-    """HTTP 422 ``INVITATION_SENT``: the address already has an account, so EmpowSec sent an invitation
+    """HTTP 422 ``INVITATION_SENT``: the address already has an account, so empowsec sent an invitation
     instead. The person joins the company once they accept.
 
     Attributes:
@@ -252,7 +252,7 @@ class ChecksumMismatchError(EmpowSecError):
     """A downloaded file does not match its SHA-256 checksum, or there was no checksum to compare.
 
     Raised by :meth:`empowsec.EvidenceExportFile.verify`. Do not use the file: download it again, and
-    contact EmpowSec support if the mismatch persists.
+    contact empowsec support if the mismatch persists.
 
     Attributes:
         expected: The checksum the file should have (lower-case hex), or ``None`` when none was known.

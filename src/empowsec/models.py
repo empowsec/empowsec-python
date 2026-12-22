@@ -148,7 +148,7 @@ SiemCapability = Literal["phishing", "training", "risk", "mail_security", "gover
 SiemSeverity = Literal["info", "warning", "critical"]
 SiemDeliveryStatus = Literal["pending", "sending", "delivered", "failed", "dead_letter", "disabled"]
 SiemTestErrorCode = Literal["NOT_SENT", "NO_RESPONSE", "HTTP_ERROR"]
-"""Why a connector test failed: ``NOT_SENT`` (EmpowSec refused to send), ``NO_RESPONSE`` (the endpoint could
+"""Why a connector test failed: ``NOT_SENT`` (empowsec refused to send), ``NO_RESPONSE`` (the endpoint could
 not be reached) or ``HTTP_ERROR`` (it answered outside 2xx)."""
 
 

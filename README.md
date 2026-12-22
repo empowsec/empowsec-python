@@ -1,9 +1,9 @@
-# empowsec: Python client for the EmpowSec API
+# empowsec: Python client for the empowsec API
 
 [![CI](https://github.com/empowsec/empowsec-python/actions/workflows/ci.yml/badge.svg)](https://github.com/empowsec/empowsec-python/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/empowsec/empowsec-python/blob/main/LICENSE)
 
-A typed Python client for the [EmpowSec](https://empowsec.com) **Partner API** and **Company API**:
+A typed Python client for the [empowsec](https://empowsec.com) **Partner API** and **Company API**:
 security awareness training, phishing simulation (e-mail, SMS, voice), human risk scores and
 mail-security governance evidence.
 
@@ -49,7 +49,7 @@ pip install empowsec
 Until the package is on PyPI, install a tagged release from GitHub:
 
 ```bash
-pip install "git+https://github.com/empowsec/empowsec-python@v0.1.0"
+pip install "git+https://github.com/empowsec/empowsec-python@v0.1.1"
 ```
 
 ## Credentials and scopes
@@ -163,7 +163,7 @@ with CompanyClient() as client:
             job_title="Analyst",
             send_invite=True,
         )
-    except InvitationSentError as error:  # the address already has an EmpowSec account
+    except InvitationSentError as error:  # the address already has an empowsec account
         print("Invitation sent, expires", error.invitation["expires_at"] if error.invitation else "-")
 
     # ... or up to 100 in one request
@@ -402,10 +402,10 @@ python examples/export_phishing_report.py --start 2026-09-01 --end 2026-11-30 -o
 | `AuthenticationError` 401 `UNAUTHORIZED` | The key is wrong, revoked or for the other API (`rsk_` keys work only with `PartnerClient`, `csk_` keys only with `CompanyClient`). |
 | `AuthenticationError` 401 `invalid_client` | Wrong OAuth client ID or secret, or the OAuth client is inactive. |
 | `PermissionDeniedError` 403 `FORBIDDEN` "Missing required scope" | Add one of `error.required_scopes` to the key or OAuth client. |
-| 403 `API_NOT_INCLUDED` | API access is not part of the plan; contact your EmpowSec partner or support. |
+| 403 `API_NOT_INCLUDED` | API access is not part of the plan; contact your empowsec partner or support. |
 | 403 on governance calls | The company does not have the mail security capability. |
 | `RateLimitError` 429 | More than 60 requests a minute for this credential. Lower concurrency, or raise `max_retries`. |
-| `InvitationSentError` | The address already has an EmpowSec account; the person joins once they accept. |
+| `InvitationSentError` | The address already has an empowsec account; the person joins once they accept. |
 | `ValidationError` on a date | Use `YYYY-MM-DD` or ISO 8601 (`2026-11-30T23:59:59Z`); `to_date` must not be before `from_date`. |
 | `ValidationError` on `token` or `authorization_header` when changing a connector's `endpoint_url` | Send the saved credential again with the new address (it is never sent to an address it was not entered for). |
 | `UnprocessableEntityError` `SIEM_CONNECTOR_LIMIT_REACHED` | The organization has 10 connectors; delete one first. |
@@ -437,5 +437,5 @@ description; `python scripts/update_spec.py` refreshes it, and `tests/test_parit
 
 ## License
 
-[MIT](https://github.com/empowsec/empowsec-python/blob/main/LICENSE). Copyright (c) 2026 EmpowSec Corporation. Use of the EmpowSec API is governed by the
-[EmpowSec Terms of Service](https://www.empowsec.com/en/terms).
+[MIT](https://github.com/empowsec/empowsec-python/blob/main/LICENSE). Copyright (c) 2026 empowsec Corporation. Use of the empowsec API is governed by the
+[empowsec Terms of Service](https://www.empowsec.com/en/terms).
